@@ -1,0 +1,5 @@
+User-agent: *
+  Disallow: /doutor/
+  Disallow: /inc/
+  Disallow: /TXT/
+  Sitemap: http://www.physiovilas.com.br/sitemap.xml
