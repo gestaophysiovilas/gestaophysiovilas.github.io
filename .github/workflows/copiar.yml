@@ -1,0 +1,78 @@
+name: Copiar site physiovilas.com.br
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  copiar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Baixar o site inteiro (copia fiel)
+        run: |
+          set -u
+          rm -rf original && mkdir original
+          cd original
+          BASE=https://www.physiovilas.com.br
+          curl -sL "$BASE/sitemap.xml" -o sitemap.xml
+          curl -sL "$BASE/robots.txt" -o robots.txt || true
+          grep -o '<loc>[^<]*' sitemap.xml | sed 's/<loc>//' | sed 's/[[:space:]]//g' > ../urls.txt
+          echo "Paginas no sitemap: $(wc -l < ../urls.txt)"
+          wget -e robots=off --mirror --page-requisites --adjust-extension \
+            --no-host-directories --tries=3 --waitretry=2 --wait=0.3 \
+            --domains=www.physiovilas.com.br,physiovilas.com.br \
+            -i ../urls.txt "$BASE/" || true
+          grep -rhoE '(/(imagens|doutor|js|css|slick|fonts|img|uploads)/[^"'"'"' )<>?#]+)' . \
+            | sort -u > ../extras.txt || true
+          echo "Arquivos extras encontrados: $(wc -l < ../extras.txt)"
+          while read -r p; do
+            [ -f ".$p" ] && continue
+            mkdir -p "$(dirname ".$p")"
+            curl -sfL "$BASE$p" -o ".$p" || echo "FALTOU $p" >> ../faltando.txt
+          done < ../extras.txt
+          cd ..
+          : > relatorio.txt
+          while read -r u; do
+            p="${u#*physiovilas.com.br}"
+            [ "$p" = "/" ] && f=original/index.html || f="original${p%/}.html"
+            [ -f "$f" ] || echo "SEM ARQUIVO: $u" >> relatorio.txt
+          done < urls.txt
+          echo "Total de arquivos: $(find original -type f | wc -l)" >> relatorio.txt
+          echo "Paginas no sitemap: $(wc -l < urls.txt)" >> relatorio.txt
+          [ -f faltando.txt ] && cat faltando.txt >> relatorio.txt || true
+          cat relatorio.txt
+
+      - name: Guardar a copia no repositorio
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: Copia fiel do site physiovilas.com.br
+          file_pattern: original urls.txt extras.txt relatorio.txt
+
+      - name: Montar previa (links apontando para a propria previa)
+        run: |
+          rm -rf previa && cp -r original previa
+          find previa -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.xml' \) -print0 \
+            | xargs -0 sed -i -e 's#https\?://www\.physiovilas\.com\.br/#/#g' -e 's#https\?://physiovilas\.com\.br/#/#g' \
+                              -e 's#https\?://www\.physiovilas\.com\.br"#/"#g'
+          touch previa/.nojekyll
+          printf 'User-agent: *\nDisallow: /\n' > previa/robots.txt
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: previa
+      - id: deploy
+        uses: actions/deploy-pages@v4
